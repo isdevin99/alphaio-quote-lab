@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlphaIO 产品测试台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="eyebrow">ALPHAIO · QUOTE RELAY · PROTOCOL 0.5.0</div>
+      <h1>产品能力测试台</h1>
+      <p class="sub">逐笔成交 / 逐笔委托 / 十档快照 / 分时价 / 分时量额 / 区间主力 mf_range</p>
+    </div>
+    <div class="status-cluster">
+      <span id="state-pill" class="pill pill-idle">未连接</span>
+      <span id="lease-line" class="muted">—</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel config-panel">
+      <div class="panel-head">
+        <h2>接入配置</h2>
+        <span class="muted">保存即重连生效</span>
+      </div>
+
+      <label class="field">
+        <span>Activation Key</span>
+        <input id="key" type="password" autocomplete="new-password" placeholder="输入 activationKey（留空=保持已保存）" />
+        <small id="key-hint" class="hint"></small>
+      </label>
+
+      <label class="field">
+        <span>deviceId</span>
+        <input id="device" type="text" placeholder="alphaio-quote-lab" />
+      </label>
+
+      <label class="field">
+        <span>测试股票代码</span>
+        <input id="symbols" type="text" placeholder="600519,300750,000001" />
+        <small class="hint">逗号分隔 6 位代码；超出各产品 quota 的部分会自动截断。</small>
+      </label>
+
+      <div class="section-title">
+        <span>产品权限</span>
+        <span id="quota-note" class="muted">连接后按 AUTH_OK.streamQuotas 显示</span>
+      </div>
+      <div id="products" class="product-grid"></div>
+
+      <div class="actions">
+        <button id="save" class="btn primary">保存并连接</button>
+        <button id="connect" class="btn">重新连接</button>
+        <button id="disconnect" class="btn danger">断开</button>
+      </div>
+      <p class="hint">
+        同一 activationKey 只允许一条活跃 TCP；本测试台只维护一个连接。未购买的流会在 SUB_ACK 中被拒绝。
+      </p>
+    </section>
+
+    <section class="right">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>连接与配额</h2>
+          <span id="last-frame" class="muted">—</span>
+        </div>
+        <div id="error-box" class="error hidden"></div>
+        <div id="quota-grid" class="quota-grid"></div>
+        <div id="topic-line" class="muted small"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>产品流量</h2><span class="muted">帧 / 点 / 最近更新</span></div>
+        <div id="stats-grid" class="stats-grid"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>十档快照</h2>
+          <select id="l2-symbol" class="mini-select"></select>
+        </div>
+        <div id="l2-view" class="book-wrap"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>区间主力 mf_range</h2>
+          <div class="inline">
+            <select id="mf-symbol" class="mini-select"></select>
+            <select id="mf-start" class="mini-select"></select>
+            <span class="muted">→</span>
+            <select id="mf-end" class="mini-select"></select>
+          </div>
+        </div>
+        <div id="mf-view"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>逐笔成交 / 逐笔委托</h2><span class="muted">最近 30 条</span></div>
+        <div id="ticks-view" class="table-wrap"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>分时价格 / 分时量额</h2><span class="muted">按 ts 对齐</span></div>
+        <div id="curve-view" class="curve-grid"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>事件</h2><span class="muted">最近 40 条</span></div>
+        <div id="events" class="events"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+.venv/
+var/*
+!var/config.example.json
+__pycache__/
+*.py[cod]
+.env
+.DS_Store

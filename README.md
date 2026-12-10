@@ -1,0 +1,44 @@
+# AlphaIO 产品测试台
+
+独立测试项目：用官方 Python SDK `alphaio-quote` 接入 AlphaIO quote-relay，验证六类产品与配额：
+
+- 十档快照 `l2.*`
+- 逐笔成交 `trans.*`
+- 逐笔委托 `order.*`
+- 分时价格 `fenshi.*`
+- 分时量额 `fenshi_vol.*`
+- 区间主力 `mf_range.*`（区间差分）
+
+## 启动
+
+```bash
+cd /Users/dd/alphaio-quote-lab
+./run.sh
+```
+
+打开 <http://127.0.0.1:8020>。首次启动会自动创建 `.venv` 并安装依赖；配置保存在 `var/config.json`（0600，不提交）。
+
+仓库自带脱敏示例 `var/config.example.json`，可复制为 `var/config.json` 后填入自己的 activationKey 与 deviceId，也可以直接在页面上填写。真实配置不会进入版本库。
+
+## 使用
+
+1. 输入 activationKey 与 deviceId，点击「保存并连接」。
+2. 连接成功后，页面按 `AUTH_OK.streamQuotas` 显示各产品 quota；quota 为 0 的项显示“未开通”。
+3. 勾选要测试的产品与股票代码，保存后立即重连并按勾选项订阅。
+4. 页面会显示每类产品的帧/点数、最后更新时间、SUB_ACK 拒绝原因、十档盘口、逐笔成交/委托、分时曲线，以及 `mf_range` 的末点与任意两点差分。
+
+## 约束
+
+- 一个 activationKey 同时只允许一条 TCP；本项目只维护一个 QuoteClient 实例，保存配置会先关闭旧连接再连新连接。
+- 门户邮箱/密码不能用于 TCP AUTH；这里只使用 activationKey。
+- 测试账号当前权限（2026-12-03 实测）：`l2=10, trans=10, order=10, fenshi=1600, fenshi_vol=1600, mf_range=10`。
+- SDK 标准 `QuotePayload` 只暴露 `bid/ask` 标量；本项目在 SDK 之上保留只读 raw SNAP hook，用来展示 `bid_price/ask_price/bid_vol/ask_vol` 十档数组。
+- 不把 activationKey 写入源码、README、日志或提交。
+
+## SDK
+
+```bash
+pip install alphaio-quote
+```
+
+导入名 `hps_quote_client`；事件：`authOk`、`quote`、`quoteSnap`、`curveSnap`、`curveDelta`、`kick`、`error`。官方协议版本 0.5.0。

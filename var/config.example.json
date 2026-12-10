@@ -1,0 +1,8 @@
+{
+  "activation_key": "",
+  "device_id": "alphaio-quote-lab",
+  "symbols": ["600519", "300750", "000001"],
+  "features": ["l2", "trans", "order", "fenshi", "fenshi_vol", "mf_range"],
+  "host": "s1.diancha.vip",
+  "port": 17010
+}
