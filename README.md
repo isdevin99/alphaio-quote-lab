@@ -35,6 +35,15 @@ cd /Users/dd/alphaio-quote-lab
 - SDK 标准 `QuotePayload` 只暴露 `bid/ask` 标量；本项目在 SDK 之上保留只读 raw SNAP hook，用来展示 `bid_price/ask_price/bid_vol/ask_vol` 十档数组。
 - 不把 activationKey 写入源码、README、日志或提交。
 
+## 开通与咨询
+
+- 官网推广链接：<https://www.diancha.vip/?promoterCode=P-XELH-5H68>
+- 客服 QQ：**2419798599**（备注「实时」）
+
+<img src="docs/kefu-qq.jpg" alt="客服 QQ 二维码" width="220">
+
+使用中遇到报错，可以直接把代码、报错截图和数据文件发给客服，排查更快。实时行情按产品与监控数量开通，具体报价与试用请联系客服确认。
+
 ## SDK
 
 ```bash
