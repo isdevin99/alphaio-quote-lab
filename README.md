@@ -11,12 +11,23 @@
 
 ## 启动
 
-```bash
-cd /Users/dd/alphaio-quote-lab
-./run.sh
+要求 Python 3.11+，首次启动会自动创建 `.venv` 并安装依赖。前端是原生 HTML/CSS/JS，由 FastAPI 直接托管，不需要 Node/Vite。
+
+唯一入口是 `run.py`，Windows / macOS / Linux 通用。
+
+**Windows**
+
+```bat
+python run.py
 ```
 
-打开 <http://127.0.0.1:8020>。首次启动会自动创建 `.venv` 并安装依赖；配置保存在 `var/config.json`（0600，不提交）。
+**macOS / Linux**
+
+```bash
+python3 run.py
+```
+
+Windows 也可以使用 `py -3 run.py`。打开 <http://127.0.0.1:8020>。只想检查环境是否就绪可运行 `python run.py --check`。配置保存在 `var/config.json`（0600，不提交；Windows 的权限模型不同，请自行保护该文件）。
 
 仓库自带脱敏示例 `var/config.example.json`，可复制为 `var/config.json` 后填入自己的 activationKey 与 deviceId，也可以直接在页面上填写。真实配置不会进入版本库。
 
