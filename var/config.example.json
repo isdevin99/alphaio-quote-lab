@@ -1,5 +1,6 @@
 {
   "activation_key": "",
+  "_comment": "device_id 仅为示例，请勿在正式生产环境使用；正式环境请填写自己的设备 ID。",
   "device_id": "alphaio-quote-lab",
   "symbols": ["600519", "300750", "000001"],
   "features": ["l2", "trans", "order", "fenshi", "fenshi_vol", "mf_range"],

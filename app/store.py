@@ -21,7 +21,7 @@ DEFAULT_SYMBOLS = ["600519", "300750", "000001"]
 @dataclass
 class LabConfig:
     activation_key: str = ""
-    device_id: str = "alphaio-quote-lab"
+    device_id: str = "alphaio-quote-lab"  # 仅示例，请勿用于正式生产环境
     symbols: list[str] = field(default_factory=lambda: list(DEFAULT_SYMBOLS))
     features: list[str] = field(default_factory=lambda: [
         "l2", "trans", "order", "fenshi", "fenshi_vol", "mf_range",

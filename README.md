@@ -20,6 +20,8 @@ cd /Users/dd/alphaio-quote-lab
 
 仓库自带脱敏示例 `var/config.example.json`，可复制为 `var/config.json` 后填入自己的 activationKey 与 deviceId，也可以直接在页面上填写。真实配置不会进入版本库。
 
+> 示例中的 `device_id: "alphaio-quote-lab"` 仅用于本地演示，请勿在正式生产环境使用；正式环境请填写自己的设备 ID。
+
 ## 使用
 
 1. 输入 activationKey 与 deviceId，点击「保存并连接」。
