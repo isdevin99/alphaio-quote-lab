@@ -66,6 +66,13 @@ function tsLabel(ts) {
   const s = String(Math.floor(n)).padStart(9, "0");
   return `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4, 6)}`;
 }
+function topicTs(kind, ts) {
+  if (!ts) return "—";
+  if (kind === "fenshi" || kind === "fenshi_vol" || kind === "mf_range") return tsLabel(ts);
+  const n = Number(ts);
+  if (!Number.isFinite(n)) return "—";
+  return new Date(n).toLocaleTimeString("zh-CN", { hour12: false });
+}
 async function api(path, options) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
   const body = await res.json().catch(() => ({}));
@@ -137,6 +144,37 @@ function statGrid() {
   }).join("");
 }
 
+function renderTopicStats() {
+  const box = $("topic-stats");
+  if (!box) return;
+  const rows = state.status?.topics || [];
+  if (!rows.length) {
+    box.innerHTML = '<div class="empty">未订阅 topic</div>';
+    return;
+  }
+  box.innerHTML = `<table><thead><tr><th>Topic</th><th>帧</th><th>点</th><th>SNAP</th>
+    <th>最后数据</th><th>最后收到</th><th>状态</th></tr></thead><tbody>
+    ${rows.map((r) => {
+      const points = Number(r.points) || 0;
+      const frames = Number(r.frames) || 0;
+      const snaps = Number(r.snaps) || 0;
+      const hasData = points > 0;
+      const gotFrame = frames > 0 || snaps > 0;
+      const label = hasData ? "有数据" : (gotFrame ? "空帧" : "等待数据");
+      const cls = hasData ? "ok" : (gotFrame ? "wait" : "idle");
+      return `<tr>
+        <td>${esc(r.topic)}</td>
+        <td>${int(r.frames)}</td>
+        <td>${int(r.points)}</td>
+        <td>${int(r.snaps)}</td>
+        <td>${esc(topicTs(r.kind, r.last_ts))}</td>
+        <td>${esc(r.last_at || "—")}</td>
+        <td><span class="badge ${cls}">${label}</span></td>
+      </tr>`;
+    }).join("")}
+  </tbody></table>`;
+}
+
 function ensureSelectors() {
   const symbols = state.status?.config?.symbols || [];
   const fill = (id, current) => {
@@ -190,10 +228,13 @@ function renderL2() {
 function renderTicks() {
   const box = $("ticks-view");
   const ticks = state.status?.ticks || {};
+  const accepted = state.status?.accepted || [];
+  const active = new Set(accepted.length ? accepted : (state.status?.effective_topics || []));
   const rows = [];
   for (const [topic, items] of Object.entries(ticks)) {
     const kind = topic.split(".")[0];
     if (kind !== "trans" && kind !== "order") continue;
+    if (!active.has(topic)) continue;
     for (const q of items) rows.push({ topic, kind, q });
   }
   rows.sort((a, b) => Number(b.q.ts || 0) - Number(a.q.ts || 0));
@@ -319,6 +360,7 @@ function renderStatus() {
   $("last-frame").textContent = status.last_frame_at ? `最后帧 ${status.last_frame_at}` : "—";
   quotaGrid();
   statGrid();
+  renderTopicStats();
   ensureSelectors();
   renderL2();
   renderTicks();

@@ -74,6 +74,7 @@ class LabWorker:
             for kind in KINDS
         }
         self.latest: dict[str, Any] = {}
+        self.topic_stats: dict[str, dict[str, Any]] = {}
         self.l2_raw: dict[str, dict[str, Any]] = {}
         self.ticks: dict[str, deque] = {}
         self.curves: dict[str, dict[int, dict[str, Any]]] = {}
@@ -105,6 +106,10 @@ class LabWorker:
             self.effective_topics = []
             self.accepted = []
             self.rejected = []
+            had_data = self.last_frame_at is not None
+            self._reset_runtime()
+            if had_data:
+                self._event("info", "已清空上一轮缓存与统计")
             if not config.activation_key:
                 self.state = "idle"
                 self._event("info", "未配置 activationKey")
@@ -175,6 +180,20 @@ class LabWorker:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _reset_runtime(self) -> None:
+        """切换配置/重连时清空上一轮数据，避免旧 topic 污染统计与页面。"""
+        self.stats = {
+            kind: {"frames": 0, "points": 0, "snaps": 0, "last_ts": None, "last_at": None}
+            for kind in KINDS
+        }
+        self.topic_stats = {}
+        self.latest = {}
+        self.l2_raw = {}
+        self.ticks = {}
+        self.curves = {}
+        self.started_at = None
+        self.last_frame_at = None
+
     # ── SDK events ────────────────────────────────────────────────────
 
     def _register(self, gen: int, client: LabQuoteClient) -> None:
@@ -232,26 +251,50 @@ class LabWorker:
         if topic.startswith("l2."):
             self.l2_raw[topic] = item
 
-    def _touch(self, kind: str, points: int, snap: bool = False) -> None:
-        stat = self.stats.get(kind)
-        if stat is None:
-            return
+    def _topic_stat(self, topic: str) -> dict[str, Any]:
+        return self.topic_stats.setdefault(
+            topic,
+            {"frames": 0, "points": 0, "snaps": 0, "last_ts": None, "last_at": None},
+        )
+
+    @staticmethod
+    def _mark(stat: dict[str, Any], points: int, snap: bool,
+              last_ts: int | None, now: str) -> None:
         stat["frames"] += 1
         stat["points"] += points
         if snap:
             stat["snaps"] += 1
-        stat["last_at"] = _now()
-        self.last_frame_at = stat["last_at"]
+        stat["last_at"] = now
+        if last_ts is not None:
+            stat["last_ts"] = last_ts
+
+    def _touch(self, kind: str, topic: str, points: int, snap: bool = False,
+               last_ts: int | None = None) -> None:
+        now = _now()
+        stat = self.stats.get(kind)
+        if stat is not None:
+            self._mark(stat, points, snap, last_ts, now)
+        self._mark(self._topic_stat(topic), points, snap, last_ts, now)
+        self.last_frame_at = now
+
+    def _snap(self, kind: str, topic: str, last_ts: int | None = None) -> None:
+        """QUOTE_SNAP 只记 SNAP 帧，不记帧/点，避免与随后逐条 quote 重复计数。"""
+        now = _now()
+        for stat in (self.stats.get(kind), self._topic_stat(topic)):
+            if stat is None:
+                continue
+            stat["snaps"] += 1
+            stat["last_at"] = now
+            if last_ts is not None:
+                stat["last_ts"] = last_ts
+        self.last_frame_at = now
 
     def _on_quote(self, gen: int, quote: QuotePayload) -> None:
         if gen != self._generation:
             return
         kind = _kind_of(quote.topic)
-        self._touch(kind, 1)
+        self._touch(kind, quote.topic, 1, last_ts=quote.ts)
         item = dataclasses.asdict(quote)
-        stat = self.stats.get(kind)
-        if stat is not None:
-            stat["last_ts"] = quote.ts
         self.latest[quote.topic] = item
         dq = self.ticks.setdefault(quote.topic, deque(maxlen=MAX_TICKS))
         dq.append(item)
@@ -260,42 +303,30 @@ class LabWorker:
         if gen != self._generation:
             return
         kind = _kind_of(snap.topic)
-        stat = self.stats.get(kind)
-        if stat is not None:
-            # SDK 在 quoteSnap 后还会把每个 item 作为 quote 再发一次；
-            # 帧/点只由 quote 计，避免快照被重复计数。
-            stat["snaps"] += 1
-            stat["last_at"] = _now()
-            self.last_frame_at = stat["last_at"]
-        if snap.items:
-            item = dataclasses.asdict(snap.items[-1])
-            self.latest[snap.topic] = item
-            if stat is not None:
-                stat["last_ts"] = snap.items[-1].ts
+        last = snap.items[-1] if snap.items else None
+        self._snap(kind, snap.topic, last.ts if last is not None else None)
+        if last is not None:
+            self.latest[snap.topic] = dataclasses.asdict(last)
 
     def _on_curve_snap(self, gen: int, snap: CurveSnapPayload) -> None:
         if gen != self._generation:
             return
         kind = _kind_of(snap.topic)
-        self._touch(kind, len(snap.items), snap=True)
         points = self.curves.setdefault(snap.topic, {})
         points.clear()
         for item in snap.items:
             ts = _ts(item)
             if ts is not None:
                 points[ts] = item
+        last_ts = max(points) if points else None
+        self._touch(kind, snap.topic, len(snap.items), snap=True, last_ts=last_ts)
         if points:
-            last = points[max(points)]
-            self.latest[snap.topic] = last
-            stat = self.stats.get(kind)
-            if stat is not None:
-                stat["last_ts"] = max(points)
+            self.latest[snap.topic] = points[last_ts]
 
     def _on_curve_delta(self, gen: int, delta: CurveDeltaPayload) -> None:
         if gen != self._generation:
             return
         kind = _kind_of(delta.topic)
-        self._touch(kind, len(delta.items))
         points = self.curves.setdefault(delta.topic, {})
         for item in delta.items:
             ts = _ts(item)
@@ -304,12 +335,10 @@ class LabWorker:
         if len(points) > MAX_CURVE_POINTS:
             for ts in sorted(points)[: len(points) - MAX_CURVE_POINTS]:
                 points.pop(ts, None)
+        last_ts = max(points) if points else None
+        self._touch(kind, delta.topic, len(delta.items), last_ts=last_ts)
         if points:
-            last_ts = max(points)
             self.latest[delta.topic] = points[last_ts]
-            stat = self.stats.get(kind)
-            if stat is not None:
-                stat["last_ts"] = last_ts
 
     def _on_close(self, gen: int) -> None:
         if gen != self._generation:
@@ -319,6 +348,17 @@ class LabWorker:
             self._event("warning", "连接已关闭，SDK 将自动重连")
 
     # ── derived ──────────────────────────────────────────────────────
+
+    def _topic_rows(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for topic in (self.accepted or self.effective_topics):
+            row: dict[str, Any] = {"topic": topic, "kind": _kind_of(topic)}
+            row.update(
+                {"frames": 0, "points": 0, "snaps": 0, "last_ts": None, "last_at": None}
+            )
+            row.update(self.topic_stats.get(topic, {}))
+            rows.append(row)
+        return rows
 
     def _build_topics(self) -> list[str]:
         topics: list[str] = []
@@ -378,6 +418,7 @@ class LabWorker:
             "accepted": self.accepted,
             "rejected": self.rejected,
             "stats": self.stats,
+            "topics": self._topic_rows(),
             "latest": self.latest,
             "l2_raw": self.l2_raw,
             "ticks": {topic: list(items)[-20:] for topic, items in self.ticks.items()},

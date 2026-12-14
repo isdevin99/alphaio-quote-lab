@@ -67,6 +67,10 @@ input:focus, select:focus { border-color: #3c72a8; box-shadow: 0 0 0 3px rgba(78
 .product .desc { color: var(--muted); font-size: 11px; margin-top: 2px; }
 .badge { font-size: 11px; color: #9fc3e8; background: #10263a; border: 1px solid #1e3f5c; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
 .badge.off { color: #778899; border-color: #26313d; background: #121820; }
+.badge.ok { color: #79e2b4; border-color: #1d5c46; background: #0d2a20; }
+.badge.wait { color: var(--amber); border-color: #5b4517; background: #2a1f0c; }
+.badge.idle { color: #778899; border-color: #26313d; background: #121820; }
+.topic-stats { margin-top: 12px; max-height: 240px; overflow: auto; }
 .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .btn {
   background: #1a2634; color: var(--text); border: 1px solid var(--line);
