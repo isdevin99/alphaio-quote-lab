@@ -12,7 +12,7 @@ PRODUCTS: list[dict[str, Any]] = [
         "shape": "tick",
         "quota_attr": "l2",
         "feature": "quote_l2_snap",
-        "description": "盘口十档买卖价/量、最新价、成交额；订阅时回补 QUOTE_SNAP。",
+        "description": "Tick V2：px、qty、amt；盘口 bk.ap/aq/an、bk.bp/bq/bn；订阅时回补 QUOTE_SNAP。",
     },
     {
         "kind": "trans",
@@ -21,7 +21,7 @@ PRODUCTS: list[dict[str, Any]] = [
         "shape": "tick",
         "quota_attr": "trans",
         "feature": "quote_l2_trans",
-        "description": "逐笔成交明细：价格、数量、成交额、买卖方向、买卖单号。",
+        "description": "逐笔成交：px、qty、amt、side（1 买 / 2 卖 / 3 撤）、seq；可选 br/sr。",
     },
     {
         "kind": "order",
@@ -30,7 +30,7 @@ PRODUCTS: list[dict[str, Any]] = [
         "shape": "tick",
         "quota_attr": "order",
         "feature": "quote_l2_order",
-        "description": "逐笔委托明细：价格、数量、方向、委托序号、委托类型。",
+        "description": "逐笔委托：px、qty、side、oref（委托号）、seq；撤单时 px 可能为 0。",
     },
     {
         "kind": "fenshi",
@@ -39,7 +39,7 @@ PRODUCTS: list[dict[str, Any]] = [
         "shape": "curve",
         "quota_attr": "fenshi",
         "feature": "quote_fenshi_price",
-        "description": "分时点：ts、price、avg；SNAP 整段、DELTA 按 ts 合并。",
+        "description": "分时点：s、px、av；SNAP 整段、DELTA 按 s 合并。",
     },
     {
         "kind": "fenshi_vol",
@@ -48,7 +48,7 @@ PRODUCTS: list[dict[str, Any]] = [
         "shape": "curve",
         "quota_attr": "fenshi_vol",
         "feature": "quote_fenshi_vol",
-        "description": "分时量额：ts、volume、turnover、color；不含 price。",
+        "description": "分时量额：s、qty、amt、c（0 跌 / 1 涨）；不含 px。",
     },
     {
         "kind": "mf_range",
@@ -57,7 +57,7 @@ PRODUCTS: list[dict[str, Any]] = [
         "shape": "curve",
         "quota_attr": "mf_range",
         "feature": "quote_mf_range",
-        "description": "开盘累计水位：成交额、换手、主力买卖/净额、异动次数、四档单量。",
+        "description": "开盘累计水位：s、amt、tr、mb/ms/mn、cc、cl/cm/cs/ct（四档单量）。",
     },
 ]
 

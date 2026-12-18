@@ -49,29 +49,26 @@ function int(v) {
   const n = Number(v);
   return Number.isFinite(n) ? Math.round(n).toLocaleString("zh-CN") : "—";
 }
-function clock(q) {
-  if (q?.time) {
-    const s = String(q.time).padStart(9, "0");
-    return `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4, 6)}`;
-  }
-  if (q?.ts) {
-    const d = new Date(Number(q.ts));
-    return d.toLocaleTimeString("zh-CN", { hour12: false });
-  }
-  return "—";
-}
 function tsLabel(ts) {
   const n = Number(ts);
   if (!Number.isFinite(n) || n <= 0) return "—";
-  const s = String(Math.floor(n)).padStart(9, "0");
-  return `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4, 6)}`;
+  return new Date(n).toLocaleTimeString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
 }
-function topicTs(kind, ts) {
-  if (!ts) return "—";
-  if (kind === "fenshi" || kind === "fenshi_vol" || kind === "mf_range") return tsLabel(ts);
-  const n = Number(ts);
-  if (!Number.isFinite(n)) return "—";
-  return new Date(n).toLocaleTimeString("zh-CN", { hour12: false });
+function clock(q) {
+  return tsLabel(q?.s ?? q?.ts);
+}
+function topicTs(ts) {
+  return tsLabel(ts);
+}
+function sideLabel(side) {
+  if (side === 1) return "买";
+  if (side === 2) return "卖";
+  if (side === 3) return "撤";
+  return "—";
+}
+function tickRef(kind, q) {
+  if (kind === "order") return `${q.oref ?? "—"} / ${q.seq ?? "—"}`;
+  return q.seq ?? "—";
 }
 async function api(path, options) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
@@ -167,7 +164,7 @@ function renderTopicStats() {
         <td>${int(r.frames)}</td>
         <td>${int(r.points)}</td>
         <td>${int(r.snaps)}</td>
-        <td>${esc(topicTs(r.kind, r.last_ts))}</td>
+        <td>${esc(topicTs(r.last_ts))}</td>
         <td>${esc(r.last_at || "—")}</td>
         <td><span class="badge ${cls}">${label}</span></td>
       </tr>`;
@@ -196,18 +193,18 @@ function renderL2() {
   const symbol = state.l2Symbol || (state.status?.config?.symbols || [])[0];
   if (!symbol) { box.innerHTML = '<div class="empty">先配置股票代码</div>'; return; }
   const topic = `l2.${symbol}`;
-  const raw = state.status?.l2_raw?.[topic];
   const last = state.status?.latest?.[topic];
-  if (!raw && !last) {
-    box.innerHTML = `<div class="empty">${esc(topic)} 等待 QUOTE_SNAP…</div>`;
+  const bk = last?.bk || {};
+  const asks = bk.ap || [];
+  const askVol = bk.aq || [];
+  const askOrders = bk.an || [];
+  const bids = bk.bp || [];
+  const bidVol = bk.bq || [];
+  const bidOrders = bk.bn || [];
+  if (!asks.length && !bids.length) {
+    box.innerHTML = `<div class="empty">${esc(topic)} 等待 QUOTE_SNAP / QUOTE…</div>`;
     return;
   }
-  const asks = raw?.ask_price || [];
-  const askVol = raw?.ask_vol || [];
-  const askOrders = raw?.ask_num_orders || [];
-  const bids = raw?.bid_price || [];
-  const bidVol = raw?.bid_vol || [];
-  const bidOrders = raw?.bid_num_orders || [];
   const maxVol = Math.max(1, ...askVol, ...bidVol);
   const bar = (v) => `<span class="depth-bar" style="width:${Math.max(2, Math.round((Number(v) || 0) / maxVol * 70))}px"></span>`;
   const askRows = [...asks.keys()].reverse().map((i) => `<tr>
@@ -218,8 +215,8 @@ function renderL2() {
     <td>${int(bidOrders[i])}</td><td>${bar(bidVol[i])}</td></tr>`).join("");
   box.innerHTML = `
     <div class="curve-meta" style="margin-bottom:8px">
-      <span>${esc(topic)} · 最新 ${num(raw?.last ?? last?.last)}</span>
-      <span>成交额 ${int(raw?.turnover ?? last?.turnover)} · 总量 ${int(raw?.volume ?? last?.volume)}</span>
+      <span>${esc(topic)} · 最新 ${num(last?.px)}</span>
+      <span>成交额 ${int(last?.amt)} · 总量 ${int(last?.qty)}</span>
     </div>
     <table><thead><tr><th>档位</th><th>价格</th><th>数量</th><th>委托数</th><th>深度</th></tr></thead>
     <tbody>${askRows}${bidRows || '<tr><td colspan="5" class="empty">十档数组等待 SNAP</td></tr>'}</tbody></table>`;
@@ -237,15 +234,15 @@ function renderTicks() {
     if (!active.has(topic)) continue;
     for (const q of items) rows.push({ topic, kind, q });
   }
-  rows.sort((a, b) => Number(b.q.ts || 0) - Number(a.q.ts || 0));
+  rows.sort((a, b) => Number(b.q.s || 0) - Number(a.q.s || 0));
   if (!rows.length) { box.innerHTML = '<div class="empty">等待逐笔数据…</div>'; return; }
   box.innerHTML = `<table><thead><tr><th>时间</th><th>产品</th><th>代码</th><th>价格</th>
     <th>数量</th><th>成交额</th><th>方向</th><th>委托/序号</th></tr></thead><tbody>
     ${rows.slice(0, 30).map(({ topic, kind, q }) => `<tr>
       <td>${esc(clock(q))}</td><td>${esc(PRODUCT_LABEL[kind] || kind)}</td>
-      <td>${esc(topic.split(".")[1] || "")}</td><td>${num(q.price ?? q.last)}</td>
-      <td>${int(q.volume)}</td><td>${int(q.turnover)}</td><td>${esc(q.bs_flag || "—")}</td>
-      <td>${esc(q.order_no ?? q.index ?? "—")}</td></tr>`).join("")}
+      <td>${esc(topic.split(".")[1] || "")}</td><td>${num(q.px)}</td>
+      <td>${int(q.qty)}</td><td>${int(q.amt)}</td><td>${esc(sideLabel(q.side))}</td>
+      <td>${esc(tickRef(kind, q))}</td></tr>`).join("")}
     </tbody></table>`;
 }
 
@@ -274,12 +271,12 @@ function renderCurves() {
       const title = `${PRODUCT_LABEL[kind]} · ${symbol}`;
       if (kind === "fenshi") {
         cards.push(`<div class="curve-card"><h3>${esc(title)}</h3>
-          <div class="curve-meta"><span>价格 ${num(last?.price)}</span><span>均价 ${num(last?.avg)}</span></div>
-          <div style="color:#4ea1ff">${sparkline(points, "price", "price")}</div></div>`);
+          <div class="curve-meta"><span>价格 ${num(last?.px)}</span><span>均价 ${num(last?.av)}</span></div>
+          <div style="color:#4ea1ff">${sparkline(points, "px", "price")}</div></div>`);
       } else {
         cards.push(`<div class="curve-card"><h3>${esc(title)}</h3>
-          <div class="curve-meta"><span>量 ${int(last?.volume)}</span><span>额 ${int(last?.turnover)}</span></div>
-          <div style="color:#31c48d">${sparkline(points, "turnover", "vol")}</div></div>`);
+          <div class="curve-meta"><span>量 ${int(last?.qty)}</span><span>额 ${int(last?.amt)}</span></div>
+          <div style="color:#31c48d">${sparkline(points, "amt", "vol")}</div></div>`);
       }
     }
   }
@@ -305,10 +302,10 @@ function renderMf(data) {
   const fill = (id, current) => {
     const sel = $(id);
     const prev = current || sel.value;
-    sel.innerHTML = points.map((p) => `<option value="${p.ts}">${tsLabel(p.ts)}</option>`).join("");
-    const values = points.map((p) => String(p.ts));
+    sel.innerHTML = points.map((p) => `<option value="${p.s}">${tsLabel(p.s)}</option>`).join("");
+    const values = points.map((p) => String(p.s));
     if (prev && values.includes(String(prev))) sel.value = String(prev);
-    else if (points.length) sel.value = String(points[points.length - 1].ts);
+    else if (points.length) sel.value = String(points[points.length - 1].s);
   };
   fill("mf-start", state.mfStart);
   fill("mf-end", state.mfEnd);
@@ -322,22 +319,22 @@ function renderMf(data) {
   const diff = data.diff;
   $("mf-view").innerHTML = `
     <div class="mf-grid">
-      ${field("turnover", "成交额", money(latest.turnover))}
-      ${field("turnoverRatio", "换手", latest.turnoverRatio == null ? "—" : `${num(latest.turnoverRatio)}%`)}
-      ${field("mainNet", "主力净额", money(latest.mainNet))}
-      ${field("mainBuy", "主力买入", money(latest.mainBuy))}
-      ${field("mainSell", "主力卖出", money(latest.mainSell))}
-      ${field("changCount", "异动次数", int(latest.changCount))}
-      ${field("chipLarge", "大单 >50万", money(latest.chipLarge))}
-      ${field("chipSmallest", "小单 <10万", money(latest.chipSmallest))}
+      ${field("amt", "成交额", money(latest.amt))}
+      ${field("tr", "换手", latest.tr == null ? "—" : `${num(latest.tr)}%`)}
+      ${field("mn", "主力净额", money(latest.mn))}
+      ${field("mb", "主力买入", money(latest.mb))}
+      ${field("ms", "主力卖出", money(latest.ms))}
+      ${field("cc", "异动次数", int(latest.cc))}
+      ${field("cl", "大单 >50万", money(latest.cl))}
+      ${field("ct", "小单 <10万", money(latest.ct))}
     </div>
     ${diff ? `<div class="mf-grid">
-      ${field("diffTurnover", "区间成交额", money(diff.turnover), "mf-diff")}
-      ${field("diffMainNet", "区间主力净额", money(diff.mainNet), "mf-diff")}
-      ${field("diffMainBuy", "区间主力买入", money(diff.mainBuy), "mf-diff")}
-      ${field("diffMainSell", "区间主力卖出", money(diff.mainSell), "mf-diff")}
+      ${field("diffAmt", "区间成交额", money(diff.amt), "mf-diff")}
+      ${field("diffMn", "区间主力净额", money(diff.mn), "mf-diff")}
+      ${field("diffMb", "区间主力买入", money(diff.mb), "mf-diff")}
+      ${field("diffMs", "区间主力卖出", money(diff.ms), "mf-diff")}
     </div>` : ""}
-    <div class="muted small">共 ${data.count} 点 · 起点 ${tsLabel(data.left?.ts)} · 终点 ${tsLabel(data.right?.ts)}</div>`;
+    <div class="muted small">共 ${data.count} 点 · 起点 ${tsLabel(data.left?.s)} · 终点 ${tsLabel(data.right?.s)}</div>`;
 }
 
 function renderEvents() {
@@ -352,7 +349,7 @@ function renderStatus() {
   if (!status) return;
   setPill(status.state);
   $("lease-line").textContent = status.lease
-    ? `lease ${status.lease.lease_id || "—"} · 有效至 ${status.lease.valid_until || "—"}`
+    ? `lease ${status.lease.lease_id || "—"} · protocol ${status.lease.protocol_version || "—"} · 有效至 ${status.lease.valid_until || "—"}`
     : "尚未 AUTH_OK";
   const err = $("error-box");
   if (status.error) { err.textContent = status.error; err.classList.remove("hidden"); }

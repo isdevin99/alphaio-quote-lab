@@ -56,8 +56,26 @@ def _ensure_venv() -> Path:
     return python
 
 
+def _pinned_sdk_version() -> str:
+    try:
+        lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        line = line.strip()
+        if line.startswith("alphaio-quote=="):
+            return line.split("==", 1)[1].strip()
+    return ""
+
+
 def _deps_ready(python: Path) -> bool:
     code = "import " + ", ".join(REQUIRED)
+    pin = _pinned_sdk_version()
+    if pin:
+        code += (
+            "; from importlib.metadata import version; "
+            f"assert version('alphaio-quote') == {pin!r}"
+        )
     result = subprocess.run(
         [str(python), "-c", code], cwd=ROOT, capture_output=True, text=True
     )

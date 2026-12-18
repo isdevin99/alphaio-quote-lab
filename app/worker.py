@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import time
 from collections import deque
 from datetime import datetime
 from typing import Any
 
 from hps_quote_client import (
+    PROTOCOL_VERSION,
     CurveDeltaPayload,
     CurveSnapPayload,
     QuoteClient,
@@ -19,30 +19,12 @@ from hps_quote_client import (
     last_mf_range_point,
 )
 
-from .products import KINDS, PRODUCTS, QUOTA_ATTR, quota_map
+from .products import KINDS, PRODUCTS, quota_map
 from .store import LabConfig, load_config
 
 MAX_EVENTS = 80
 MAX_TICKS = 300
 MAX_CURVE_POINTS = 3000
-
-
-class LabQuoteClient(QuoteClient):
-    """官方 SDK 的连接/鉴权/重连之上，保留原始 frame 以读取十档数组。"""
-
-    def __init__(self, *args: Any, raw_sink, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._raw_sink = raw_sink
-
-    def _handle(self, frame) -> None:  # type: ignore[override]
-        try:
-            name = getattr(getattr(frame, "type", None), "name", "")
-            payload = getattr(frame, "payload", None)
-            if isinstance(payload, dict):
-                self._raw_sink(name, payload)
-        except Exception:  # noqa: BLE001 - raw hook 不能影响 SDK 主流程
-            pass
-        return super()._handle(frame)
 
 
 def _now() -> str:
@@ -56,7 +38,7 @@ def _kind_of(topic: str) -> str:
 class LabWorker:
     def __init__(self, config: LabConfig | None = None) -> None:
         self.config = config or load_config()
-        self._client: LabQuoteClient | None = None
+        self._client: QuoteClient | None = None
         self._lock = asyncio.Lock()
         self._generation = 0
         self._closing = False
@@ -75,7 +57,6 @@ class LabWorker:
         }
         self.latest: dict[str, Any] = {}
         self.topic_stats: dict[str, dict[str, Any]] = {}
-        self.l2_raw: dict[str, dict[str, Any]] = {}
         self.ticks: dict[str, deque] = {}
         self.curves: dict[str, dict[int, dict[str, Any]]] = {}
         self.events: deque[dict[str, str]] = deque(maxlen=MAX_EVENTS)
@@ -116,7 +97,7 @@ class LabWorker:
                 return self.status()
             self.state = "connecting"
             self._event("info", f"连接 {config.host}:{config.port} ...")
-            client = LabQuoteClient(
+            client = QuoteClient(
                 host=config.host,
                 port=config.port,
                 auth={
@@ -124,7 +105,6 @@ class LabWorker:
                     "deviceId": config.device_id,
                 },
                 auto_reconnect=True,
-                raw_sink=lambda name, payload: self._on_raw(gen, name, payload),
             )
             self._client = client
             self._register(gen, client)
@@ -139,7 +119,7 @@ class LabWorker:
                     self.state = "ready"
                     self._event("warning", "没有可订阅的 topic：请检查权限与勾选")
                     return self.status()
-                ack = await client.subscribe(topics)
+                ack = await client.subscribe(topics, with_snap=True)
                 if gen != self._generation:
                     return self.status()
                 self.accepted = list(ack.accepted)
@@ -188,7 +168,6 @@ class LabWorker:
         }
         self.topic_stats = {}
         self.latest = {}
-        self.l2_raw = {}
         self.ticks = {}
         self.curves = {}
         self.started_at = None
@@ -196,7 +175,7 @@ class LabWorker:
 
     # ── SDK events ────────────────────────────────────────────────────
 
-    def _register(self, gen: int, client: LabQuoteClient) -> None:
+    def _register(self, gen: int, client: QuoteClient) -> None:
         def guard(fn):
             def call(*args):
                 if gen == self._generation:
@@ -222,12 +201,22 @@ class LabWorker:
     def _apply_lease(self, lease) -> None:
         self.lease = {
             "lease_id": lease.lease_id,
+            "protocol_version": lease.protocol_version,
             "valid_until": lease.valid_until,
             "heartbeat_interval_sec": lease.heartbeat_interval_sec,
             "device_id": lease.device_id,
         }
         self.quotas = quota_map(lease.stream_quotas)
-        self._event("info", "AUTH_OK：" + "，".join(f"{k}={v}" for k, v in self.quotas.items()))
+        self._event(
+            "info",
+            f"AUTH_OK（protocol {lease.protocol_version or '—'}）："
+            + "，".join(f"{k}={v}" for k, v in self.quotas.items()),
+        )
+        if lease.protocol_version and lease.protocol_version != PROTOCOL_VERSION:
+            self._event(
+                "warning",
+                f"协议版本不一致：客户端 {PROTOCOL_VERSION} / 服务端 {lease.protocol_version}",
+            )
 
     def _on_auth_fail(self, gen: int, fail) -> None:
         if gen != self._generation:
@@ -241,15 +230,6 @@ class LabWorker:
         self.rejected = [
             {"topic": r.topic, "code": r.code, "message": r.message} for r in ack.rejected
         ]
-
-    def _on_raw(self, gen: int, name: str, payload: dict[str, Any]) -> None:
-        if gen != self._generation or name not in ("QUOTE", "QUOTE_SNAP", "QUOTE_BATCH"):
-            return
-        items = payload.get("items")
-        item = items[0] if isinstance(items, list) and items else payload
-        topic = str(item.get("topic") or payload.get("topic") or "")
-        if topic.startswith("l2."):
-            self.l2_raw[topic] = item
 
     def _topic_stat(self, topic: str) -> dict[str, Any]:
         return self.topic_stats.setdefault(
@@ -292,42 +272,42 @@ class LabWorker:
     def _on_quote(self, gen: int, quote: QuotePayload) -> None:
         if gen != self._generation:
             return
-        kind = _kind_of(quote.topic)
-        self._touch(kind, quote.topic, 1, last_ts=quote.ts)
+        kind = _kind_of(quote.t)
+        self._touch(kind, quote.t, 1, last_ts=quote.s)
         item = dataclasses.asdict(quote)
-        self.latest[quote.topic] = item
-        dq = self.ticks.setdefault(quote.topic, deque(maxlen=MAX_TICKS))
+        self.latest[quote.t] = item
+        dq = self.ticks.setdefault(quote.t, deque(maxlen=MAX_TICKS))
         dq.append(item)
 
     def _on_quote_snap(self, gen: int, snap: QuoteSnapPayload) -> None:
         if gen != self._generation:
             return
-        kind = _kind_of(snap.topic)
+        kind = _kind_of(snap.t)
         last = snap.items[-1] if snap.items else None
-        self._snap(kind, snap.topic, last.ts if last is not None else None)
+        self._snap(kind, snap.t, last.s if last is not None else None)
         if last is not None:
-            self.latest[snap.topic] = dataclasses.asdict(last)
+            self.latest[snap.t] = dataclasses.asdict(last)
 
     def _on_curve_snap(self, gen: int, snap: CurveSnapPayload) -> None:
         if gen != self._generation:
             return
-        kind = _kind_of(snap.topic)
-        points = self.curves.setdefault(snap.topic, {})
+        kind = _kind_of(snap.t)
+        points = self.curves.setdefault(snap.t, {})
         points.clear()
         for item in snap.items:
             ts = _ts(item)
             if ts is not None:
                 points[ts] = item
         last_ts = max(points) if points else None
-        self._touch(kind, snap.topic, len(snap.items), snap=True, last_ts=last_ts)
+        self._touch(kind, snap.t, len(snap.items), snap=True, last_ts=last_ts)
         if points:
-            self.latest[snap.topic] = points[last_ts]
+            self.latest[snap.t] = points[last_ts]
 
     def _on_curve_delta(self, gen: int, delta: CurveDeltaPayload) -> None:
         if gen != self._generation:
             return
-        kind = _kind_of(delta.topic)
-        points = self.curves.setdefault(delta.topic, {})
+        kind = _kind_of(delta.t)
+        points = self.curves.setdefault(delta.t, {})
         for item in delta.items:
             ts = _ts(item)
             if ts is not None:
@@ -336,9 +316,9 @@ class LabWorker:
             for ts in sorted(points)[: len(points) - MAX_CURVE_POINTS]:
                 points.pop(ts, None)
         last_ts = max(points) if points else None
-        self._touch(kind, delta.topic, len(delta.items), last_ts=last_ts)
+        self._touch(kind, delta.t, len(delta.items), last_ts=last_ts)
         if points:
-            self.latest[delta.topic] = points[last_ts]
+            self.latest[delta.t] = points[last_ts]
 
     def _on_close(self, gen: int) -> None:
         if gen != self._generation:
@@ -381,9 +361,9 @@ class LabWorker:
         left = ordered[0] if ordered else None
         right = latest
         if ordered and start_ts is not None:
-            left = min(ordered, key=lambda p: abs(int(p.get("ts", 0)) - start_ts))
+            left = min(ordered, key=lambda p: abs(int(p.get("s", 0)) - start_ts))
         if ordered and end_ts is not None:
-            right = min(ordered, key=lambda p: abs(int(p.get("ts", 0)) - end_ts))
+            right = min(ordered, key=lambda p: abs(int(p.get("s", 0)) - end_ts))
         diff = None
         if left is not None and right is not None:
             try:
@@ -420,7 +400,6 @@ class LabWorker:
             "stats": self.stats,
             "topics": self._topic_rows(),
             "latest": self.latest,
-            "l2_raw": self.l2_raw,
             "ticks": {topic: list(items)[-20:] for topic, items in self.ticks.items()},
             "curves": {
                 topic: [points[ts] for ts in sorted(points)[-200:]]
@@ -435,7 +414,7 @@ class LabWorker:
 
 def _ts(item: dict[str, Any]) -> int | None:
     try:
-        value = int(item.get("ts") or 0)
+        value = int(item.get("s") or item.get("ts") or 0)
     except (TypeError, ValueError):
         return None
     return value or None
